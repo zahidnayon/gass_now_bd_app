@@ -1,9 +1,29 @@
 import 'package:flutter/material.dart';
 import 'package:gass_now_bd_app/controller/supplier_controller.dart';
 import 'package:get/get.dart';
+import '../../services/api_service.dart';
 
-class InventoryScreen extends StatelessWidget {
-  final SupplierController supplierController = Get.find<SupplierController>();
+class InventoryScreen extends StatefulWidget {
+  @override
+  State<InventoryScreen> createState() => _InventoryScreenState();
+}
+
+class _InventoryScreenState extends State<InventoryScreen> {
+  late final SupplierController supplierController;
+
+  @override
+  void initState() {
+    super.initState();
+    // Initialize controller reference
+    supplierController = Get.find<SupplierController>();
+
+    // Load inventory after frame
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        supplierController.loadInventory();
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -53,7 +73,7 @@ class InventoryScreen extends StatelessWidget {
         }
 
         return RefreshIndicator(
-          onRefresh: () async => supplierController.loadInventory(),
+          onRefresh: () async => supplierController.loadInventory(refresh: true),
           child: ListView.builder(
             padding: EdgeInsets.all(16),
             itemCount: supplierController.inventory.length,
@@ -120,7 +140,7 @@ class InventoryScreen extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        '${item.sizeInKg} KG Cylinder',
+                        '${item.sizeInKg.toStringAsFixed(1)} KG Cylinder',
                         style: TextStyle(
                           fontSize: 14,
                           color: Colors.grey.shade600,
@@ -151,9 +171,7 @@ class InventoryScreen extends StatelessWidget {
                 ),
               ],
             ),
-
             SizedBox(height: 16),
-
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -179,7 +197,6 @@ class InventoryScreen extends StatelessWidget {
                 ),
                 Row(
                   children: [
-                    // Edit Price Button
                     ElevatedButton.icon(
                       onPressed: () => _showEditPriceDialog(item),
                       icon: Icon(Icons.attach_money, size: 16),
@@ -191,7 +208,6 @@ class InventoryScreen extends StatelessWidget {
                       ),
                     ),
                     SizedBox(width: 8),
-                    // Update Stock Button
                     ElevatedButton.icon(
                       onPressed: () => _showUpdateStockDialog(item),
                       icon: Icon(Icons.edit, size: 16),
@@ -206,10 +222,7 @@ class InventoryScreen extends StatelessWidget {
                 ),
               ],
             ),
-
             SizedBox(height: 12),
-
-            // Stock Status Indicator
             Container(
               width: double.infinity,
               padding: EdgeInsets.symmetric(vertical: 8, horizontal: 12),
@@ -270,104 +283,171 @@ class InventoryScreen extends StatelessWidget {
   }
 
   void _showAddInventoryDialog() {
-    final _companyController = TextEditingController();
-    final _sizeController = TextEditingController();
     final _priceController = TextEditingController();
     final _quantityController = TextEditingController();
 
-    // Pre-populate with common gas companies for Bangladesh
-    final List<String> gasCompanies = [
-      'Bashundhara LP Gas',
-      'Beximco LP Gas',
-      'Omera Petroleum',
-      'Jamuna Oil Company',
-      'Total Gas',
-      'Rupantarita Prakritik Gas',
-      'Other'
-    ];
+    // Observable variables to hold fetched data
+    final gasCompanies = <Map<String, dynamic>>[].obs;
+    final cylinderSizes = <Map<String, dynamic>>[].obs;
+    final isLoadingData = true.obs;
 
-    String selectedCompany = gasCompanies[0];
+    String selectedCompanyID = '';
+    String selectedSizeID = '';
+
+    // Fetch data from database
+    _loadGasCompaniesAndSizes(gasCompanies, cylinderSizes, isLoadingData);
 
     Get.dialog(
       AlertDialog(
         title: Text('Add Inventory Item'),
         content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Gas Company Dropdown
-              DropdownButtonFormField<String>(
-                value: selectedCompany,
-                decoration: InputDecoration(
-                  labelText: 'Gas Company',
-                  border: OutlineInputBorder(),
-                ),
-                items: gasCompanies.map((company) {
-                  return DropdownMenuItem(
-                    value: company,
-                    child: Text(company),
-                  );
-                }).toList(),
-                onChanged: (value) {
-                  selectedCompany = value!;
-                  if (value == 'Other') {
-                    // Show text field for custom company name
-                  }
-                },
-              ),
+          child: StatefulBuilder(
+            builder: (context, setState) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Gas Company Dropdown
+                  Obx(() {
+                    if (isLoadingData.value) {
+                      return Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(16),
+                          child: CircularProgressIndicator(color: Colors.orange),
+                        ),
+                      );
+                    }
 
-              if (selectedCompany == 'Other') ...[
-                SizedBox(height: 16),
-                TextField(
-                  controller: _companyController,
-                  decoration: InputDecoration(
-                    labelText: 'Custom Gas Company Name',
-                    border: OutlineInputBorder(),
+                    if (gasCompanies.isEmpty) {
+                      return Container(
+                        padding: EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.red.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.red.withOpacity(0.3)),
+                        ),
+                        child: Column(
+                          children: [
+                            Icon(Icons.error, color: Colors.red, size: 32),
+                            SizedBox(height: 8),
+                            Text(
+                              'No gas companies available',
+                              style: TextStyle(color: Colors.red),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+
+                    if (selectedCompanyID.isEmpty && gasCompanies.isNotEmpty) {
+                      selectedCompanyID = gasCompanies[0]['id'] ?? '';
+                    }
+
+                    return DropdownButtonFormField<String>(
+                      value: selectedCompanyID.isEmpty ? null : selectedCompanyID,
+                      decoration: InputDecoration(
+                        labelText: 'Gas Company',
+                        border: OutlineInputBorder(),
+                        helperText: 'Select from database',
+                      ),
+                      items: gasCompanies.map<DropdownMenuItem<String>>((company) {
+                        return DropdownMenuItem<String>(
+                          value: company['id'] as String,
+                          child: Text(company['name'] as String),
+                        );
+                      }).toList(),
+                      onChanged: (value) {
+                        setState(() {
+                          selectedCompanyID = value ?? '';
+                          final selected = gasCompanies
+                              .firstWhere((c) => c['id'] == value, orElse: () => {});
+                          // No need to store company name anymore
+                        });
+                      },
+                    );
+                  }),
+                  SizedBox(height: 16),
+
+                  // Cylinder Size Dropdown
+                  Obx(() {
+                    if (isLoadingData.value) {
+                      return SizedBox.shrink();
+                    }
+
+                    if (cylinderSizes.isEmpty) {
+                      return Container(
+                        padding: EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.red.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.red.withOpacity(0.3)),
+                        ),
+                        child: Column(
+                          children: [
+                            Icon(Icons.error, color: Colors.red, size: 32),
+                            SizedBox(height: 8),
+                            Text(
+                              'No cylinder sizes available',
+                              style: TextStyle(color: Colors.red),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+
+                    if (selectedSizeID.isEmpty && cylinderSizes.isNotEmpty) {
+                      selectedSizeID = cylinderSizes[0]['id'] ?? '';
+                    }
+
+                    return DropdownButtonFormField<String>(
+                      value: selectedSizeID.isEmpty ? null : selectedSizeID,
+                      decoration: InputDecoration(
+                        labelText: 'Cylinder Size (KG)',
+                        border: OutlineInputBorder(),
+                        helperText: 'Select from database',
+                      ),
+                      items: cylinderSizes.map<DropdownMenuItem<String>>((size) {
+                        return DropdownMenuItem<String>(
+                          value: size['id'] as String,
+                          child: Text('${size['size']} KG'),
+                        );
+                      }).toList(),
+                      onChanged: (value) {
+                        setState(() {
+                          selectedSizeID = value ?? '';
+                        });
+                      },
+                    );
+                  }),
+                  SizedBox(height: 16),
+
+                  // Price Input
+                  TextField(
+                    controller: _priceController,
+                    decoration: InputDecoration(
+                      labelText: 'Price per Cylinder',
+                      border: OutlineInputBorder(),
+                      hintText: 'e.g., 1200.00',
+                      prefixText: '৳',
+                    ),
+                    keyboardType: TextInputType.numberWithOptions(decimal: true),
                   ),
-                ),
-              ],
+                  SizedBox(height: 16),
 
-              SizedBox(height: 16),
-
-              // Cylinder Size Dropdown
-              DropdownButtonFormField<String>(
-                decoration: InputDecoration(
-                  labelText: 'Cylinder Size (KG)',
-                  border: OutlineInputBorder(),
-                ),
-                items: ['12.5', '14.2', '19', '35', '45'].map((size) {
-                  return DropdownMenuItem(
-                    value: size,
-                    child: Text('$size KG'),
-                  );
-                }).toList(),
-                onChanged: (value) {
-                  _sizeController.text = value!;
-                },
-              ),
-
-              SizedBox(height: 16),
-              TextField(
-                controller: _priceController,
-                decoration: InputDecoration(
-                  labelText: 'Price per Cylinder',
-                  border: OutlineInputBorder(),
-                  prefixText: '৳', // Fixed the unterminated string
-                  hintText: 'e.g., 1200.00',
-                ),
-                keyboardType: TextInputType.numberWithOptions(decimal: true),
-              ),
-              SizedBox(height: 16),
-              TextField(
-                controller: _quantityController,
-                decoration: InputDecoration(
-                  labelText: 'Initial Quantity',
-                  border: OutlineInputBorder(),
-                  hintText: 'e.g., 50',
-                ),
-                keyboardType: TextInputType.number,
-              ),
-            ],
+                  // Quantity Input
+                  TextField(
+                    controller: _quantityController,
+                    decoration: InputDecoration(
+                      labelText: 'Initial Quantity',
+                      border: OutlineInputBorder(),
+                      hintText: 'e.g., 50',
+                    ),
+                    keyboardType: TextInputType.number,
+                  ),
+                ],
+              );
+            },
           ),
         ),
         actions: [
@@ -377,37 +457,33 @@ class InventoryScreen extends StatelessWidget {
           ),
           ElevatedButton(
             onPressed: () {
-              String companyName = selectedCompany == 'Other'
-                  ? _companyController.text
-                  : selectedCompany;
-
-              if (companyName.isNotEmpty &&
-                  _sizeController.text.isNotEmpty &&
-                  _priceController.text.isNotEmpty &&
-                  _quantityController.text.isNotEmpty) {
-
-                try {
-                  final itemData = {
-                    'gasCompanyName': companyName,
-                    'sizeInKg': double.parse(_sizeController.text),
-                    'pricePerCylinder': double.parse(_priceController.text),
-                    'quantityAvailable': int.parse(_quantityController.text),
-                  };
-
-                  supplierController.addInventoryItem(itemData);
-                  Get.back();
-
-                  Get.snackbar(
-                    'Success',
-                    'Inventory item added successfully!',
-                    backgroundColor: Colors.green.shade100,
-                    colorText: Colors.green.shade800,
-                  );
-                } catch (e) {
-                  Get.snackbar('Error', 'Please enter valid numbers');
-                }
-              } else {
+              if (selectedCompanyID.isEmpty) {
+                Get.snackbar('Error', 'Please select a gas company');
+                return;
+              }
+              if (selectedSizeID.isEmpty) {
+                Get.snackbar('Error', 'Please select cylinder size');
+                return;
+              }
+              if (_priceController.text.isEmpty || _quantityController.text.isEmpty) {
                 Get.snackbar('Error', 'Please fill all fields');
+                return;
+              }
+
+              try {
+                final itemData = {
+                  'gasCompanyID': selectedCompanyID,
+                  'cylinderSizeID': selectedSizeID,
+                  'pricePerCylinder': double.parse(_priceController.text),
+                  'quantityAvailable': int.parse(_quantityController.text),
+                };
+
+                print('📦 Inventory data to send: $itemData');
+                supplierController.addInventoryItem(itemData);
+                Get.back();
+              } catch (e) {
+                print('❌ Error in addInventoryItem: $e');
+                Get.snackbar('Error', 'Please enter valid numbers: $e');
               }
             },
             style: ElevatedButton.styleFrom(backgroundColor: Colors.orange),
@@ -416,6 +492,66 @@ class InventoryScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// Fetch gas companies and cylinder sizes from the database
+  void _loadGasCompaniesAndSizes(
+      RxList<Map<String, dynamic>> gasCompanies,
+      RxList<Map<String, dynamic>> cylinderSizes,
+      RxBool isLoadingData,
+      ) async {
+    try {
+      print('📦 Loading gas companies and cylinder sizes...');
+
+      // Fetch Gas Companies
+      final companiesResponse = await ApiService.getGasCompanies();
+      final companies = companiesResponse
+          .map((item) {
+        if (item is Map<String, dynamic>) {
+          return {
+            'id': item['gasCompanyID'] ?? item['id'] ?? '',
+            'name': item['companyName'] ?? item['name'] ?? '',
+          };
+        }
+        return {'id': '', 'name': item.toString()};
+      })
+          .where((company) => (company['name'] as String).isNotEmpty)
+          .toList();
+
+      gasCompanies.value = companies;
+      print('✅ Loaded ${companies.length} gas companies');
+
+      // Fetch Cylinder Sizes
+      final sizesResponse = await ApiService.getCylinderSizes();
+      final sizes = sizesResponse
+          .map((item) {
+        if (item is Map<String, dynamic>) {
+          return {
+            'id': item['cylinderSizeID'] ?? item['id'] ?? '',
+            'size': item['sizeInKg'] ?? item['size'] ?? 0.0,
+          };
+        }
+        return {'id': '', 'size': 0.0};
+      })
+          .where((size) => (size['id'] as String).isNotEmpty)
+          .toList();
+
+      cylinderSizes.value = sizes;
+      print('✅ Loaded ${sizes.length} cylinder sizes');
+
+      isLoadingData.value = false;
+    } catch (e) {
+      print('❌ Error loading data: $e');
+      isLoadingData.value = false;
+
+      Get.snackbar(
+        'Error Loading Data',
+        'Could not load gas companies or sizes',
+        backgroundColor: Colors.red.shade100,
+        colorText: Colors.red.shade800,
+        duration: Duration(seconds: 5),
+      );
+    }
   }
 
   void _showUpdateStockDialog(item) {
@@ -435,32 +571,17 @@ class InventoryScreen extends StatelessWidget {
               decoration: BoxDecoration(
                 color: Colors.orange.withOpacity(0.1),
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.orange.withOpacity(0.3)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     item.gasCompanyName,
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                    ),
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                   ),
                   Text(
-                    '${item.sizeInKg} KG Cylinder',
-                    style: TextStyle(
-                      color: Colors.grey.shade600,
-                      fontSize: 14,
-                    ),
-                  ),
-                  Text(
-                    'Current Price: ৳${item.pricePerCylinder.toStringAsFixed(2)}',
-                    style: TextStyle(
-                      color: Colors.orange.shade700,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                    ),
+                    '${item.sizeInKg.toStringAsFixed(1)} KG Cylinder',
+                    style: TextStyle(color: Colors.grey.shade600, fontSize: 14),
                   ),
                 ],
               ),
@@ -472,7 +593,7 @@ class InventoryScreen extends StatelessWidget {
                 labelText: 'Available Quantity',
                 border: OutlineInputBorder(),
                 hintText: 'Enter new stock quantity',
-                helperText: 'Current stock: ${item.quantityAvailable} cylinders',
+                helperText: 'Current: ${item.quantityAvailable} cylinders',
               ),
               keyboardType: TextInputType.number,
             ),
@@ -485,28 +606,24 @@ class InventoryScreen extends StatelessWidget {
           ),
           ElevatedButton(
             onPressed: () {
-              if (_quantityController.text.isNotEmpty) {
-                try {
-                  final newQuantity = int.parse(_quantityController.text);
-                  if (newQuantity >= 0) {
-                    supplierController.updateInventoryQuantity(
-                      item.supplierInventoryID,
-                      newQuantity,
-                    );
-                    Get.back();
+              if (_quantityController.text.isEmpty) {
+                Get.snackbar('Error', 'Please enter quantity');
+                return;
+              }
 
-                    Get.snackbar(
-                      'Stock Updated',
-                      'Stock quantity updated to $newQuantity cylinders',
-                      backgroundColor: Colors.blue.shade100,
-                      colorText: Colors.blue.shade800,
-                    );
-                  } else {
-                    Get.snackbar('Error', 'Quantity cannot be negative');
-                  }
-                } catch (e) {
-                  Get.snackbar('Error', 'Please enter a valid number');
+              try {
+                final newQuantity = int.parse(_quantityController.text);
+                if (newQuantity >= 0) {
+                  supplierController.updateInventoryQuantity(
+                    item.supplierInventoryID,
+                    newQuantity,
+                  );
+                  Get.back();
+                } else {
+                  Get.snackbar('Error', 'Quantity cannot be negative');
                 }
+              } catch (e) {
+                Get.snackbar('Error', 'Please enter a valid number');
               }
             },
             style: ElevatedButton.styleFrom(backgroundColor: Colors.orange),
@@ -534,27 +651,20 @@ class InventoryScreen extends StatelessWidget {
               decoration: BoxDecoration(
                 color: Colors.green.withOpacity(0.1),
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.green.withOpacity(0.3)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     item.gasCompanyName,
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                    ),
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                   ),
                   Text(
-                    '${item.sizeInKg} KG Cylinder',
-                    style: TextStyle(
-                      color: Colors.grey.shade600,
-                      fontSize: 14,
-                    ),
+                    '${item.sizeInKg.toStringAsFixed(1)} KG Cylinder',
+                    style: TextStyle(color: Colors.grey.shade600, fontSize: 14),
                   ),
                   Text(
-                    'Current Price: ৳${item.pricePerCylinder.toStringAsFixed(2)}',
+                    'Current: ৳${item.pricePerCylinder.toStringAsFixed(2)}',
                     style: TextStyle(
                       color: Colors.green.shade700,
                       fontSize: 14,
@@ -584,28 +694,24 @@ class InventoryScreen extends StatelessWidget {
           ),
           ElevatedButton(
             onPressed: () {
-              if (_priceController.text.isNotEmpty) {
-                try {
-                  final newPrice = double.parse(_priceController.text);
-                  if (newPrice > 0) {
-                    supplierController.updateInventoryPrice(
-                      item.supplierInventoryID,
-                      newPrice,
-                    );
-                    Get.back();
+              if (_priceController.text.isEmpty) {
+                Get.snackbar('Error', 'Please enter price');
+                return;
+              }
 
-                    Get.snackbar(
-                      'Price Updated',
-                      'Price updated to ৳${newPrice.toStringAsFixed(2)}',
-                      backgroundColor: Colors.green.shade100,
-                      colorText: Colors.green.shade800,
-                    );
-                  } else {
-                    Get.snackbar('Error', 'Price must be greater than 0');
-                  }
-                } catch (e) {
-                  Get.snackbar('Error', 'Please enter a valid price');
+              try {
+                final newPrice = double.parse(_priceController.text);
+                if (newPrice > 0) {
+                  supplierController.updateInventoryPrice(
+                    item.supplierInventoryID,
+                    newPrice,
+                  );
+                  Get.back();
+                } else {
+                  Get.snackbar('Error', 'Price must be greater than 0');
                 }
+              } catch (e) {
+                Get.snackbar('Error', 'Please enter a valid price');
               }
             },
             style: ElevatedButton.styleFrom(backgroundColor: Colors.green),

@@ -54,12 +54,12 @@ class OrderDetail {
 
   factory OrderDetail.fromJson(Map<String, dynamic> json) {
     return OrderDetail(
-      orderDetailID: json['orderDetailID'],
-      orderID: json['orderID'],
-      gasCompanyName: json['gasCompanyName'],
-      sizeInKg: json['sizeInKg'].toDouble(),
-      quantity: json['quantity'],
-      price: json['price'].toDouble(),
+      orderDetailID: json['orderDetailID'] ?? '',
+      orderID: json['orderID'] ?? '',
+      gasCompanyName: json['gasCompanyName'] ?? '',
+      sizeInKg: (json['sizeInKg'] ?? 0).toDouble(),
+      quantity: json['quantity'] ?? 0,
+      price: (json['price'] ?? 0).toDouble(),
     );
   }
 }

@@ -1,17 +1,129 @@
 import 'package:flutter/material.dart';
 import 'package:gass_now_bd_app/controller/auth_controller.dart';
 import 'package:gass_now_bd_app/controller/supplier_controller.dart';
+import 'package:gass_now_bd_app/controller/profile_controller.dart';
 import 'package:get/get.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-class SupplierHome extends StatelessWidget {
+class SupplierHome extends StatefulWidget {
+  @override
+  _SupplierHomeState createState() => _SupplierHomeState();
+}
+
+class _SupplierHomeState extends State<SupplierHome> {
   final AuthController authController = Get.find<AuthController>();
-  final SupplierController supplierController = Get.find<SupplierController>();
+  late SupplierController supplierController;
+  late ProfileController profileController;
+
+  // âœ… FIXED: Store full name separately
+  String fullName = '';
+  String shopName = '';
+  bool isInitialized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initializeControllers();
+  }
+
+  void _initializeControllers() {
+    try {
+      // Get or create SupplierController
+      if (Get.isRegistered<SupplierController>()) {
+        supplierController = Get.find<SupplierController>();
+      } else {
+        supplierController = Get.put(SupplierController());
+      }
+
+      // Get or create ProfileController
+      if (Get.isRegistered<ProfileController>()) {
+        profileController = Get.find<ProfileController>();
+      } else {
+        profileController = Get.put(ProfileController());
+      }
+
+      _loadUserInfo();
+      _loadDataWithDelay();
+
+      setState(() {
+        isInitialized = true;
+      });
+    } catch (e) {
+      print('âŒ Error initializing controllers: $e');
+    }
+  }
+
+  void _loadDataWithDelay() {
+    Future.delayed(Duration(milliseconds: 500), () {
+      if (mounted) {
+        print('ðŸ"„ Starting data load...');
+        supplierController.loadInventory();
+        supplierController.loadOrders();
+        profileController.loadProfile();
+      }
+    });
+  }
+
+  // âœ… FIXED: Properly load full name from SharedPreferences
+  Future<void> _loadUserInfo() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+
+      // Get full name (priority order)
+      final fullNameFromPrefs = prefs.getString('full_name');
+      final userNameFromPrefs = prefs.getString('user_name');
+
+      // Get shop/company name
+      final shopNameFromPrefs = prefs.getString('company_name');
+
+      if (mounted) {
+        setState(() {
+          // âœ… Use full_name if available, otherwise fall back to user_name
+          fullName = fullNameFromPrefs?.isNotEmpty == true
+              ? fullNameFromPrefs!
+              : (userNameFromPrefs?.isNotEmpty == true
+              ? userNameFromPrefs!
+              : 'Supplier');
+
+          // Use company name if available
+          shopName = shopNameFromPrefs?.isNotEmpty == true
+              ? shopNameFromPrefs!
+              : fullName;
+        });
+      }
+
+      print('Loaded full name: $fullName');
+      print('ðŸª Loaded shop name: $shopName');
+    } catch (e) {
+      print('Error loading user info: $e');
+      if (mounted) {
+        setState(() {
+          fullName = 'Supplier';
+          shopName = 'Supplier';
+        });
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (!isInitialized) {
+      return Scaffold(
+        body: Center(
+          child: CircularProgressIndicator(color: Colors.orange),
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
-        title: Text('Supplier Dashboard'),
+        title: Text(
+          shopName.isEmpty ? 'Supplier Dashboard' : shopName,
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
         backgroundColor: Colors.orange,
         foregroundColor: Colors.white,
         elevation: 2,
@@ -19,7 +131,6 @@ class SupplierHome extends StatelessWidget {
           IconButton(
             icon: Icon(Icons.notifications_outlined),
             onPressed: () {
-              // Navigate to notifications
               Get.snackbar(
                 'Notifications',
                 'No new notifications',
@@ -33,11 +144,9 @@ class SupplierHome extends StatelessWidget {
             onSelected: (value) {
               switch (value) {
                 case 'profile':
-                // Navigate to profile
-                  Get.snackbar('Profile', 'Profile feature coming soon');
+                  Get.toNamed('/supplier-profile');
                   break;
                 case 'settings':
-                // Navigate to settings
                   Get.snackbar('Settings', 'Settings feature coming soon');
                   break;
                 case 'logout':
@@ -83,8 +192,8 @@ class SupplierHome extends StatelessWidget {
       ),
       body: RefreshIndicator(
         onRefresh: () async {
-          supplierController.loadOrders();
-          supplierController.loadInventory();
+          await supplierController.loadOrders();
+          await supplierController.loadInventory();
         },
         child: SingleChildScrollView(
           physics: AlwaysScrollableScrollPhysics(),
@@ -111,6 +220,16 @@ class SupplierHome extends StatelessWidget {
                         fontSize: 28,
                         fontWeight: FontWeight.bold,
                         color: Colors.white,
+                      ),
+                    ),
+                    SizedBox(height: 8),
+                    // âœ… FIXED: Display full name here
+                    Text(
+                      fullName.isEmpty ? 'Supplier' : fullName,
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.white70,
                       ),
                     ),
                     SizedBox(height: 8),
@@ -163,14 +282,16 @@ class SupplierHome extends StatelessWidget {
                             'Total Earnings',
                             Icons.attach_money,
                             Colors.green,
-                                () => Obx(() => Text(
-                              '৳${supplierController.totalEarnings.value.toStringAsFixed(2)}',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.green,
+                                () => Obx(
+                                  () => Text(
+                                '${supplierController.totalEarnings.value.toStringAsFixed(2)}',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.green,
+                                ),
                               ),
-                            )),
+                            ),
                           ),
                         ),
                         SizedBox(width: 16),
@@ -179,19 +300,21 @@ class SupplierHome extends StatelessWidget {
                             'Active Orders',
                             Icons.shopping_bag,
                             Colors.orange,
-                                () => Obx(() => Text(
-                              supplierController.orders
-                                  .where((order) =>
-                              order.status == 'Pending' ||
-                                  order.status == 'Confirmed')
-                                  .length
-                                  .toString(),
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.orange,
+                                () => Obx(
+                                  () => Text(
+                                supplierController.orders
+                                    .where((order) =>
+                                order.status == 'Pending' ||
+                                    order.status == 'Confirmed')
+                                    .length
+                                    .toString(),
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.orange,
+                                ),
                               ),
-                            )),
+                            ),
                           ),
                         ),
                       ],
@@ -207,14 +330,16 @@ class SupplierHome extends StatelessWidget {
                             'Inventory Items',
                             Icons.inventory,
                             Colors.blue,
-                                () => Obx(() => Text(
-                              supplierController.inventory.length.toString(),
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.blue,
+                                () => Obx(
+                                  () => Text(
+                                supplierController.inventory.length.toString(),
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.blue,
+                                ),
                               ),
-                            )),
+                            ),
                           ),
                         ),
                         SizedBox(width: 16),
@@ -223,14 +348,16 @@ class SupplierHome extends StatelessWidget {
                             'Total Orders',
                             Icons.receipt_long,
                             Colors.purple,
-                                () => Obx(() => Text(
-                              supplierController.orders.length.toString(),
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.purple,
+                                () => Obx(
+                                  () => Text(
+                                supplierController.orders.length.toString(),
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.purple,
+                                ),
                               ),
-                            )),
+                            ),
                           ),
                         ),
                       ],
@@ -284,9 +411,7 @@ class SupplierHome extends StatelessWidget {
                             Icons.add_box,
                             Colors.orange,
                                 () {
-                              // Navigate to add inventory with a specific flag
                               Get.toNamed('/inventory');
-                              // You could also trigger the add dialog directly
                             },
                           ),
                         ),
@@ -388,7 +513,8 @@ class SupplierHome extends StatelessWidget {
                                 ),
                                 SizedBox(height: 20),
                                 ElevatedButton.icon(
-                                  onPressed: () => supplierController.loadOrders(),
+                                  onPressed: () =>
+                                      supplierController.loadOrders(),
                                   icon: Icon(Icons.refresh, size: 18),
                                   label: Text('Refresh'),
                                   style: ElevatedButton.styleFrom(
@@ -590,7 +716,7 @@ class SupplierHome extends StatelessWidget {
                   ),
                   SizedBox(height: 4),
                   Text(
-                    '৳${order.totalAmount.toStringAsFixed(2)}',
+                    'à§³${order.totalAmount.toStringAsFixed(2)}',
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
@@ -651,7 +777,8 @@ class SupplierHome extends StatelessWidget {
             Text('Logout'),
           ],
         ),
-        content: Text('Are you sure you want to logout from your supplier account?'),
+        content: Text(
+            'Are you sure you want to logout from your supplier account?'),
         actions: [
           TextButton(
             onPressed: () => Get.back(),

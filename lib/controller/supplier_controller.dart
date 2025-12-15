@@ -1,109 +1,160 @@
-// controllers/supplier_controller.dart
+import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/gas_cylinder_model.dart';
 import '../models/order_model.dart';
 import '../services/api_service.dart';
 
 class SupplierController extends GetxController {
+  // Observable state
   var isLoading = false.obs;
   var inventory = <GasCylinder>[].obs;
   var orders = <Order>[].obs;
-  var totalEarnings = 0.0.obs;
   var filteredOrders = <Order>[].obs;
   var currentFilter = 'All'.obs;
+  var totalEarnings = 0.0.obs;
+  var isSupplierSetup = false.obs;
 
   @override
   void onInit() {
     super.onInit();
-    loadInventory();
-    loadOrders();
-    calculateTotalEarnings();
+    print('🏭 SupplierController initialized');
+    _verifySupplierSetup();
   }
 
-  void loadInventory() async {
+  @override
+  void onClose() {
+    super.onClose();
+    print('🏭 SupplierController closed');
+  }
+
+  // ============ Supplier Setup Verification ============
+  /// Verify that the supplier account exists in database
+  Future<void> _verifySupplierSetup() async {
     try {
-      isLoading.value = true;
-      final response = await ApiService.getProducts(); // Assuming this returns supplier's products
+      final prefs = await SharedPreferences.getInstance();
+      final supplierId = prefs.getString('user_id');
 
-      inventory.value = response
-          .map((item) => GasCylinder.fromJson(item))
-          .toList();
-    } catch (e) {
-      Get.snackbar('Error', 'Failed to load inventory: $e');
-    } finally {
-      isLoading.value = false;
-    }
-  }
-
-  void loadOrders() async {
-    try {
-      final response = await ApiService.getOrders(); // Assuming this returns supplier's orders
-      orders.value = response.map((item) => Order.fromJson(item)).toList();
-
-      // Apply current filter
-      filterOrders(currentFilter.value);
-
-      // Calculate total earnings
-      calculateTotalEarnings();
-    } catch (e) {
-      Get.snackbar('Error', 'Failed to load orders: $e');
-    }
-  }
-
-  void filterOrders(String status) {
-    currentFilter.value = status;
-    if (status == 'All') {
-      filteredOrders.value = orders;
-    } else {
-      filteredOrders.value = orders.where((order) => order.status == status).toList();
-    }
-  }
-
-  void calculateTotalEarnings() {
-    totalEarnings.value = orders
-        .where((order) => order.status == 'Delivered')
-        .fold(0.0, (sum, order) => sum + order.totalAmount);
-  }
-
-  Future<void> updateOrderStatus(String orderID, String status) async {
-    try {
-      await ApiService.request('/Order', 'PUT', body: {
-        'orderID': orderID,
-        'status': status,
-      });
-
-      // Update local order status
-      final orderIndex = orders.indexWhere((order) => order.orderID == orderID);
-      if (orderIndex != -1) {
-        orders[orderIndex] = Order(
-          orderID: orders[orderIndex].orderID,
-          customerID: orders[orderIndex].customerID,
-          supplierID: orders[orderIndex].supplierID,
-          orderDate: orders[orderIndex].orderDate,
-          totalAmount: orders[orderIndex].totalAmount,
-          deliveryCharge: orders[orderIndex].deliveryCharge,
-          status: status,
-          orderDetails: orders[orderIndex].orderDetails,
-        );
-        orders.refresh();
+      if (supplierId == null || supplierId.isEmpty) {
+        print('❌ No supplier ID found in preferences');
+        isSupplierSetup.value = false;
+        return;
       }
 
-      loadOrders(); // Reload orders to get updated data
-      Get.snackbar('Success', 'Order status updated!');
+      print('🔍 Verifying supplier setup for ID: $supplierId');
+
+      // Try to get profile - this verifies supplier exists
+      final response = await ApiService.getUserProfile();
+      if (response != null) {
+        print('✅ Supplier setup verified');
+        isSupplierSetup.value = true;
+      } else {
+        print('⚠️ Supplier profile returned null');
+        isSupplierSetup.value = false;
+      }
     } catch (e) {
-      Get.snackbar('Error', 'Failed to update order status: $e');
+      print('⚠️ Supplier verification failed: $e');
+      isSupplierSetup.value = false;
+    }
+  }
+
+  // ============ Inventory Management ============
+  Future<void> loadInventory({bool refresh = false}) async {
+    try {
+      isLoading.value = true;
+      final prefs = await SharedPreferences.getInstance();
+      final supplierId = prefs.getString('user_id');
+
+      print('📦 Loading inventory for supplier: $supplierId');
+
+      final response = await ApiService.getInventory();
+
+      final allItems = response
+          .map((item) => GasCylinder.fromJson(item))
+          .where((item) =>
+      supplierId == null ||
+          supplierId.isEmpty ||
+          item.supplierID == supplierId)
+          .toList();
+
+      inventory.value = allItems;
+      print('✅ Loaded ${inventory.length} inventory items');
+    } on ApiException catch (e) {
+      print('❌ API Error loading inventory: ${e.message}');
+      if (refresh) {
+        Get.snackbar('Error', 'Failed to load inventory: ${e.message}');
+      }
+    } catch (e) {
+      print('❌ Error loading inventory: $e');
+    } finally {
+      isLoading.value = false;
     }
   }
 
   Future<void> addInventoryItem(Map<String, dynamic> itemData) async {
     try {
       isLoading.value = true;
+      final prefs = await SharedPreferences.getInstance();
+      final supplierId = prefs.getString('user_id');
 
-      await ApiService.request('/Product', 'POST', body: itemData);
+      if (supplierId == null || supplierId.isEmpty) {
+        Get.snackbar('Error', 'Supplier ID not found. Please login again.');
+        return;
+      }
 
-      loadInventory(); // Reload inventory
-      Get.snackbar('Success', 'Inventory item added!');
+      // ✅ Verify supplier is setup before adding
+      if (!isSupplierSetup.value) {
+        print('⚠️ Supplier not properly set up in database');
+        Get.snackbar(
+          'Setup Required',
+          'Your supplier account needs to be activated. Please contact support.',
+          backgroundColor: Colors.orange.shade100,
+          colorText: Colors.orange.shade800,
+          duration: Duration(seconds: 4),
+        );
+        return;
+      }
+
+      final dataWithSupplier = {
+        ...itemData,
+        'supplierID': supplierId,
+      };
+
+      print('📦 Adding inventory item: $dataWithSupplier');
+      print('📦 Supplier ID being sent: $supplierId');
+
+      // ✅ FIXED: Use addInventoryItem instead of addInventory
+      await ApiService.addInventoryItem(dataWithSupplier);
+
+      // Reload inventory after addition
+      await loadInventory();
+
+      Get.snackbar(
+        'Success',
+        'Inventory item added successfully!',
+        backgroundColor: Colors.green.shade100,
+        colorText: Colors.green.shade800,
+        duration: Duration(seconds: 2),
+      );
+    } on ApiException catch (e) {
+      print('❌ API Error adding inventory: ${e.message}');
+
+      // Check if it's a foreign key error
+      if (e.message.contains('FOREIGN KEY') ||
+          e.message.contains('SupplierID')) {
+        Get.snackbar(
+          'Setup Error',
+          'Supplier account not found. Please contact support or re-register.',
+          backgroundColor: Colors.red.shade100,
+          colorText: Colors.red.shade800,
+          duration: Duration(seconds: 4),
+        );
+        isSupplierSetup.value = false;
+      } else {
+        Get.snackbar('Error', e.message);
+      }
     } catch (e) {
+      print('❌ Error adding inventory: $e');
       Get.snackbar('Error', 'Failed to add inventory item: $e');
     } finally {
       isLoading.value = false;
@@ -112,12 +163,14 @@ class SupplierController extends GetxController {
 
   Future<void> updateInventoryQuantity(String inventoryID, int newQuantity) async {
     try {
-      await ApiService.request('/Product', 'PUT', body: {
-        'supplierInventoryID': inventoryID,
-        'quantityAvailable': newQuantity,
-      });
+      isLoading.value = true;
 
-      // Update local inventory
+      // ✅ FIXED: Use updateInventoryItem instead of updateInventory
+      await ApiService.updateInventoryItem(
+        inventoryID,
+        {'quantityAvailable': newQuantity},
+      );
+
       final itemIndex = inventory.indexWhere((item) => item.supplierInventoryID == inventoryID);
       if (itemIndex != -1) {
         inventory[itemIndex] = GasCylinder(
@@ -133,21 +186,34 @@ class SupplierController extends GetxController {
         inventory.refresh();
       }
 
-      Get.snackbar('Success', 'Inventory quantity updated!');
+      Get.snackbar(
+        'Success',
+        'Stock updated to $newQuantity cylinders',
+        backgroundColor: Colors.blue.shade100,
+        colorText: Colors.blue.shade800,
+        duration: Duration(seconds: 2),
+      );
+    } on ApiException catch (e) {
+      print('❌ API Error updating quantity: ${e.message}');
+      Get.snackbar('Error', e.message);
     } catch (e) {
-      Get.snackbar('Error', 'Failed to update inventory quantity: $e');
+      print('❌ Error updating quantity: $e');
+      Get.snackbar('Error', 'Failed to update stock');
+    } finally {
+      isLoading.value = false;
     }
   }
 
-  // New method to update inventory price
   Future<void> updateInventoryPrice(String inventoryID, double newPrice) async {
     try {
-      await ApiService.request('/Product', 'PUT', body: {
-        'supplierInventoryID': inventoryID,
-        'pricePerCylinder': newPrice,
-      });
+      isLoading.value = true;
 
-      // Update local inventory
+      // ✅ FIXED: Use updateInventoryItem instead of updateInventory
+      await ApiService.updateInventoryItem(
+        inventoryID,
+        {'pricePerCylinder': newPrice},
+      );
+
       final itemIndex = inventory.indexWhere((item) => item.supplierInventoryID == inventoryID);
       if (itemIndex != -1) {
         inventory[itemIndex] = GasCylinder(
@@ -163,154 +229,206 @@ class SupplierController extends GetxController {
         inventory.refresh();
       }
 
-      Get.snackbar('Success', 'Price updated successfully!');
+      Get.snackbar(
+        'Success',
+        'Price updated to ৳${newPrice.toStringAsFixed(2)}',
+        backgroundColor: Colors.green.shade100,
+        colorText: Colors.green.shade800,
+        duration: Duration(seconds: 2),
+      );
+    } on ApiException catch (e) {
+      print('❌ API Error updating price: ${e.message}');
+      Get.snackbar('Error', e.message);
     } catch (e) {
-      Get.snackbar('Error', 'Failed to update price: $e');
-    }
-  }
-
-  // Method to delete inventory item
-  Future<void> deleteInventoryItem(String inventoryID) async {
-    try {
-      await ApiService.request('/Product/$inventoryID', 'DELETE');
-
-      // Remove from local inventory
-      inventory.removeWhere((item) => item.supplierInventoryID == inventoryID);
-
-      Get.snackbar('Success', 'Inventory item deleted!');
-    } catch (e) {
-      Get.snackbar('Error', 'Failed to delete inventory item: $e');
-    }
-  }
-
-  // Method to get low stock items
-  List<GasCylinder> getLowStockItems() {
-    return inventory.where((item) => item.quantityAvailable > 0 && item.quantityAvailable <= 10).toList();
-  }
-
-  // Method to get out of stock items
-  List<GasCylinder> getOutOfStockItems() {
-    return inventory.where((item) => item.quantityAvailable == 0).toList();
-  }
-
-  // Method to get pending orders count
-  int getPendingOrdersCount() {
-    return orders.where((order) => order.status == 'Pending').length;
-  }
-
-  // Method to get confirmed orders count
-  int getConfirmedOrdersCount() {
-    return orders.where((order) => order.status == 'Confirmed').length;
-  }
-
-  // Method to get delivered orders count
-  int getDeliveredOrdersCount() {
-    return orders.where((order) => order.status == 'Delivered').length;
-  }
-
-  // Method to get cancelled orders count
-  int getCancelledOrdersCount() {
-    return orders.where((order) => order.status == 'Cancelled').length;
-  }
-
-  // Method to get today's orders
-  List<Order> getTodaysOrders() {
-    final today = DateTime.now();
-    return orders.where((order) =>
-    order.orderDate.day == today.day &&
-        order.orderDate.month == today.month &&
-        order.orderDate.year == today.year
-    ).toList();
-  }
-
-  // Method to get this month's earnings
-  double getThisMonthEarnings() {
-    final now = DateTime.now();
-    return orders
-        .where((order) =>
-    order.status == 'Delivered' &&
-        order.orderDate.month == now.month &&
-        order.orderDate.year == now.year)
-        .fold(0.0, (sum, order) => sum + order.totalAmount);
-  }
-
-  // Method to get inventory value (total worth of all inventory)
-  double getTotalInventoryValue() {
-    return inventory.fold(0.0, (sum, item) =>
-    sum + (item.pricePerCylinder * item.quantityAvailable));
-  }
-
-  // Method to search inventory by company name
-  List<GasCylinder> searchInventory(String query) {
-    if (query.isEmpty) return inventory;
-
-    return inventory.where((item) =>
-    item.gasCompanyName.toLowerCase().contains(query.toLowerCase()) ||
-        item.sizeInKg.toString().contains(query)
-    ).toList();
-  }
-
-  // Method to sort inventory by different criteria
-  void sortInventory(String sortBy) {
-    List<GasCylinder> sortedList = List.from(inventory);
-
-    switch (sortBy) {
-      case 'name':
-        sortedList.sort((a, b) => a.gasCompanyName.compareTo(b.gasCompanyName));
-        break;
-      case 'price_low':
-        sortedList.sort((a, b) => a.pricePerCylinder.compareTo(b.pricePerCylinder));
-        break;
-      case 'price_high':
-        sortedList.sort((a, b) => b.pricePerCylinder.compareTo(a.pricePerCylinder));
-        break;
-      case 'stock_low':
-        sortedList.sort((a, b) => a.quantityAvailable.compareTo(b.quantityAvailable));
-        break;
-      case 'stock_high':
-        sortedList.sort((a, b) => b.quantityAvailable.compareTo(a.quantityAvailable));
-        break;
-      case 'size':
-        sortedList.sort((a, b) => a.sizeInKg.compareTo(b.sizeInKg));
-        break;
-    }
-
-    inventory.value = sortedList;
-  }
-
-  // Method to bulk update prices (e.g., increase all prices by a percentage)
-  Future<void> bulkUpdatePrices(double percentageIncrease) async {
-    try {
-      isLoading.value = true;
-
-      for (var item in inventory) {
-        double newPrice = item.pricePerCylinder * (1 + percentageIncrease / 100);
-        await updateInventoryPrice(item.supplierInventoryID, newPrice);
-      }
-
-      loadInventory(); // Reload to get updated data
-      Get.snackbar('Success', 'All prices updated by ${percentageIncrease.toStringAsFixed(1)}%');
-    } catch (e) {
-      Get.snackbar('Error', 'Failed to bulk update prices: $e');
+      print('❌ Error updating price: $e');
+      Get.snackbar('Error', 'Failed to update price');
     } finally {
       isLoading.value = false;
     }
   }
 
-  // Method to export inventory data (placeholder)
-  Map<String, dynamic> exportInventoryData() {
-    return {
-      'inventory': inventory.map((item) => {
-        'gasCompanyName': item.gasCompanyName,
-        'sizeInKg': item.sizeInKg,
-        'quantityAvailable': item.quantityAvailable,
-        'pricePerCylinder': item.pricePerCylinder,
-      }).toList(),
-      'exportDate': DateTime.now().toIso8601String(),
-      'totalItems': inventory.length,
-      'totalValue': getTotalInventoryValue(),
-      'lowStockItems': getLowStockItems().length,
-      'outOfStockItems': getOutOfStockItems().length,
-    };
+  Future<void> deleteInventoryItem(String inventoryID) async {
+    try {
+      // ✅ FIXED: Use deleteInventoryItem instead of deleteInventory
+      await ApiService.deleteInventoryItem(inventoryID);
+      inventory.removeWhere((item) => item.supplierInventoryID == inventoryID);
+      Get.snackbar(
+        'Success',
+        'Item deleted successfully!',
+        backgroundColor: Colors.red.shade100,
+        colorText: Colors.red.shade800,
+      );
+    } on ApiException catch (e) {
+      Get.snackbar('Error', e.message);
+    }
+  }
+
+  // ============ Order Management ============
+  /// Load orders with better error handling
+  Future<void> loadOrders({bool refresh = false}) async {
+    try {
+      isLoading.value = true;
+      final prefs = await SharedPreferences.getInstance();
+      final supplierId = prefs.getString('user_id');
+
+      print('📋 Loading supplier orders');
+
+      List<Order> allOrders = [];
+
+      try {
+        // Try the supplier-orders endpoint first
+        final response = await ApiService.getSupplierOrders();
+        allOrders = response
+            .map((item) => Order.fromJson(item))
+            .where((order) =>
+        supplierId == null ||
+            supplierId.isEmpty ||
+            order.supplierID == supplierId)
+            .toList();
+
+        print('✅ Loaded ${allOrders.length} orders from /Order/supplier-orders');
+      } catch (e) {
+        print('⚠️ /Order/supplier-orders failed: $e');
+        print('🔄 Falling back to /Order/my-orders endpoint...');
+
+        try {
+          // Fallback to my-orders if supplier-orders fails
+          final response = await ApiService.getMyOrders();
+          allOrders = response
+              .map((item) => Order.fromJson(item))
+              .where((order) =>
+          supplierId == null ||
+              supplierId.isEmpty ||
+              order.supplierID == supplierId)
+              .toList();
+
+          print('✅ Loaded ${allOrders.length} orders from /Order/my-orders (fallback)');
+        } catch (e2) {
+          print('❌ Both endpoints failed. Starting with empty orders list.');
+          allOrders = [];
+
+          // Show warning but don't crash
+          if (refresh) {
+            Get.snackbar(
+              'Warning',
+              'Could not load orders. Please try again later.',
+              backgroundColor: Colors.orange.shade100,
+              colorText: Colors.orange.shade800,
+              duration: Duration(seconds: 3),
+            );
+          }
+        }
+      }
+
+      // Sort by date (newest first)
+      allOrders.sort((a, b) => b.orderDate.compareTo(a.orderDate));
+
+      orders.value = allOrders;
+      filterOrders(currentFilter.value);
+      _calculateTotalEarnings();
+
+      print('✅ Final order count: ${orders.length}');
+    } catch (e) {
+      print('❌ Unexpected error loading orders: $e');
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  void filterOrders(String status) {
+    currentFilter.value = status;
+    if (status == 'All') {
+      filteredOrders.value = orders;
+    } else {
+      filteredOrders.value = orders.where((order) => order.status == status).toList();
+    }
+  }
+
+  Future<void> updateOrderStatus(String orderID, String status) async {
+    try {
+      await ApiService.updateOrderStatus(orderID, status);
+
+      final orderIndex = orders.indexWhere((order) => order.orderID == orderID);
+      if (orderIndex != -1) {
+        orders[orderIndex] = Order(
+          orderID: orders[orderIndex].orderID,
+          customerID: orders[orderIndex].customerID,
+          supplierID: orders[orderIndex].supplierID,
+          orderDate: orders[orderIndex].orderDate,
+          totalAmount: orders[orderIndex].totalAmount,
+          deliveryCharge: orders[orderIndex].deliveryCharge,
+          status: status,
+          orderDetails: orders[orderIndex].orderDetails,
+        );
+        orders.refresh();
+      }
+
+      filterOrders(currentFilter.value);
+      _calculateTotalEarnings();
+
+      Get.snackbar(
+        'Success',
+        'Order status updated to $status',
+        backgroundColor: Colors.green.shade100,
+        colorText: Colors.green.shade800,
+        duration: Duration(seconds: 2),
+      );
+    } on ApiException catch (e) {
+      Get.snackbar('Error', e.message);
+    }
+  }
+
+  void _calculateTotalEarnings() {
+    totalEarnings.value = orders
+        .where((order) => order.status == 'Delivered')
+        .fold(0.0, (sum, order) => sum + order.totalAmount);
+  }
+
+  // ============ Inventory & Order Stats ============
+  int get pendingOrdersCount => orders.where((order) => order.status == 'Pending').length;
+  int get confirmedOrdersCount => orders.where((order) => order.status == 'Confirmed').length;
+  int get deliveredOrdersCount => orders.where((order) => order.status == 'Delivered').length;
+  int get cancelledOrdersCount => orders.where((order) => order.status == 'Cancelled').length;
+
+  int get lowStockCount => inventory.where((item) => item.quantityAvailable > 0 && item.quantityAvailable <= 10).length;
+  int get outOfStockCount => inventory.where((item) => item.quantityAvailable == 0).length;
+  double get totalInventoryValue => inventory.fold(0.0, (sum, item) => sum + (item.pricePerCylinder * item.quantityAvailable.toDouble()));
+
+  GasCylinder? findInventoryItem(String id) {
+    try {
+      return inventory.firstWhere((item) => item.supplierInventoryID == id);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  Order? findOrder(String id) {
+    try {
+      return orders.firstWhere((order) => order.orderID == id);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  List<GasCylinder> searchInventory(String query) {
+    if (query.isEmpty) return inventory;
+    return inventory
+        .where((item) =>
+    item.gasCompanyName.toLowerCase().contains(query.toLowerCase()) ||
+        item.sizeInKg.toString().contains(query))
+        .toList();
+  }
+
+  List<Order> getOrdersByStatus(String status) {
+    return orders.where((order) => order.status == status).toList();
+  }
+
+  double getMonthEarnings(int month, int year) {
+    return orders
+        .where((order) =>
+    order.status == 'Delivered' &&
+        order.orderDate.month == month &&
+        order.orderDate.year == year)
+        .fold(0.0, (sum, order) => sum + order.totalAmount);
   }
 }

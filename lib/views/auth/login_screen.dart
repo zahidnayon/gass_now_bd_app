@@ -2,11 +2,25 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../../controller/auth_controller.dart';
 
-class LoginScreen extends StatelessWidget {
-  final AuthController authController = Get.find<AuthController>();
+class LoginScreen extends StatefulWidget {
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final AuthController authController = Get.put(AuthController(), permanent: false);
   final _formKey = GlobalKey<FormState>();
-  final _emailController = TextEditingController();
+  final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
+
+  late RxBool _isPasswordObscured = true.obs;
+
+  @override
+  void dispose() {
+    _usernameController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -55,12 +69,12 @@ class LoginScreen extends StatelessWidget {
                 key: _formKey,
                 child: Column(
                   children: [
+                    // Username Field
                     TextFormField(
-                      controller: _emailController,
-                      keyboardType: TextInputType.emailAddress,
+                      controller: _usernameController,
                       decoration: InputDecoration(
-                        labelText: 'User Name',
-                        hintText: 'Enter your email address',
+                        labelText: 'Username',
+                        hintText: 'Enter your username',
                         prefixIcon: Icon(Icons.person),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
@@ -70,11 +84,7 @@ class LoginScreen extends StatelessWidget {
                       ),
                       validator: (value) {
                         if (value == null || value.trim().isEmpty) {
-                          return 'Please enter your email or username';
-                        }
-                        // Basic validation - can be email or username
-                        if (!value.contains('@') && value.trim().length < 3) {
-                          return 'Please enter a valid email or username';
+                          return 'Please enter your username';
                         }
                         return null;
                       },
@@ -82,13 +92,25 @@ class LoginScreen extends StatelessWidget {
 
                     SizedBox(height: 16),
 
-                    TextFormField(
+                    // Password Field with Eye Icon
+                    Obx(() => TextFormField(
                       controller: _passwordController,
-                      obscureText: true,
+                      obscureText: _isPasswordObscured.value,
                       decoration: InputDecoration(
                         labelText: 'Password',
                         hintText: 'Enter your password',
                         prefixIcon: Icon(Icons.lock),
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            _isPasswordObscured.value
+                                ? Icons.visibility_off
+                                : Icons.visibility,
+                            color: Colors.orange,
+                          ),
+                          onPressed: () {
+                            _isPasswordObscured.value = !_isPasswordObscured.value;
+                          },
+                        ),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
@@ -104,10 +126,11 @@ class LoginScreen extends StatelessWidget {
                         }
                         return null;
                       },
-                    ),
+                    )),
 
                     SizedBox(height: 24),
 
+                    // Login Button
                     Obx(() => SizedBox(
                       width: double.infinity,
                       height: 50,
@@ -116,11 +139,11 @@ class LoginScreen extends StatelessWidget {
                             ? null
                             : () {
                           if (_formKey.currentState!.validate()) {
-                            // Clean the input data
-                            String emailOrUsername = _emailController.text.trim();
+                            String username = _usernameController.text.trim();
                             String password = _passwordController.text;
 
-                            authController.login(emailOrUsername, password);
+                            print('🔐 Login attempt - Username: $username');
+                            authController.login(username, password);
                           }
                         },
                         style: ElevatedButton.styleFrom(
@@ -159,6 +182,7 @@ class LoginScreen extends StatelessWidget {
 
                     SizedBox(height: 16),
 
+                    // Register Link
                     TextButton(
                       onPressed: () => Get.toNamed('/register'),
                       child: Text(
@@ -169,82 +193,6 @@ class LoginScreen extends StatelessWidget {
                         ),
                       ),
                     ),
-
-                    SizedBox(height: 20),
-
-                    // Divider
-                    Row(
-                      children: [
-                        Expanded(child: Divider(color: Colors.grey.shade400)),
-                        Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 16),
-                          child: Text(
-                            'Need Help?',
-                            style: TextStyle(
-                              color: Colors.grey.shade600,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ),
-                        Expanded(child: Divider(color: Colors.grey.shade400)),
-                      ],
-                    ),
-
-                    SizedBox(height: 16),
-
-                    // Test Connection Button (for debugging - remove in production)
-                    // OutlinedButton.icon(
-                    //   onPressed: () => authController.testConnection(),
-                    //   icon: Icon(Icons.wifi_tethering, size: 18),
-                    //   label: Text('Test API Connection'),
-                    //   style: OutlinedButton.styleFrom(
-                    //     foregroundColor: Colors.orange.shade700,
-                    //     side: BorderSide(color: Colors.orange.shade300),
-                    //     shape: RoundedRectangleBorder(
-                    //       borderRadius: BorderRadius.circular(8),
-                    //     ),
-                    //   ),
-                    // ),
-                    //
-                    // SizedBox(height: 12),
-                    //
-                    // // Demo credentials info (for testing - remove in production)
-                    // Container(
-                    //   padding: EdgeInsets.all(12),
-                    //   decoration: BoxDecoration(
-                    //     color: Colors.blue.shade50,
-                    //     borderRadius: BorderRadius.circular(8),
-                    //     border: Border.all(color: Colors.blue.shade200),
-                    //   ),
-                    //   child: Column(
-                    //     crossAxisAlignment: CrossAxisAlignment.start,
-                    //     children: [
-                    //       Text(
-                    //         'Demo Credentials (for testing):',
-                    //         style: TextStyle(
-                    //           fontWeight: FontWeight.bold,
-                    //           fontSize: 12,
-                    //           color: Colors.blue.shade800,
-                    //         ),
-                    //       ),
-                    //       SizedBox(height: 4),
-                    //       Text(
-                    //         'Email: test@example.com',
-                    //         style: TextStyle(
-                    //           fontSize: 11,
-                    //           color: Colors.blue.shade700,
-                    //         ),
-                    //       ),
-                    //       Text(
-                    //         'Password: password123',
-                    //         style: TextStyle(
-                    //           fontSize: 11,
-                    //           color: Colors.blue.shade700,
-                    //         ),
-                    //       ),
-                    //     ],
-                    //   ),
-                    // ),
                   ],
                 ),
               ),
